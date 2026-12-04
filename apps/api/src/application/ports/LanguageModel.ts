@@ -1,4 +1,4 @@
-// "Something that can think": the AI behind the assistant.
+// "Something that can think": the AI behind the agent.
 // The use case only knows this interface, so the real AI (Ollama, Claude, …)
 // can be swapped in buildApp.ts, and tests use a fake one.
 

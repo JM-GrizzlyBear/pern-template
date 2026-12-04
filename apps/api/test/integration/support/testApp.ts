@@ -25,7 +25,7 @@ export function useTestApp(
   options: {
     authLimit?: number;
     languageModel?: LanguageModel;
-    assistantLimit?: number;
+    agentLimit?: number;
   } = {},
 ): TestContext {
   const context = {} as TestContext;
@@ -41,7 +41,7 @@ export function useTestApp(
       trustProxy: false,
       authLimit: options.authLimit ?? 1000,
       languageModel: options.languageModel,
-      assistantLimit: options.assistantLimit ?? 1000,
+      agentLimit: options.agentLimit ?? 1000,
     });
     context.api = () => request.agent(context.app);
     context.as = async (username) => {

@@ -307,63 +307,216 @@ To add a whole new feature, follow [Adding a feature (copy the notes)](#adding-a
 
 ---
 
-## Notes assistant (an AI agent)
+## AI agent
 
-The Notes page has an **Ask your notes** box. Type in plain words:
+The template has a **generic AI agent**: someone types a message, and an AI answers using **tools** that your features provide. It knows nothing about any one feature. Each feature brings a **toolkit**, and **notes is the example toolkit** (like the notes are the example CRUD feature).
+
+With the notes toolkit, on the Notes page (**Ask your notes**):
 
 - _"What's on my grocery list?"_ → it searches your notes and answers.
 - _"Remember to call the dentist tomorrow"_ → it saves a note.
 
-Under the answer, **What it did** lists the tools it used.
-
-### Turn it on (free, on your computer)
-
-1. Install [Ollama](https://ollama.com) and download a model that supports tools: `ollama pull qwen3` (or `llama3.1`).
-2. In `apps/api/.env`: `ASSISTANT_MODEL=qwen3` (and `OLLAMA_URL` if Ollama isn't on `http://127.0.0.1:11434`).
-3. Restart the API. It prints `Notes assistant: qwen3 on …`.
-
-Without `ASSISTANT_MODEL` the assistant is off: the box answers "The assistant is turned off", and nothing else changes.
+**What it did** under the reply lists the tools it used.
 
 ### How an agent works
 
-An agent is a loop. The AI only ever **writes text**: either "please run this tool with these arguments", or the answer. Our code runs the tools.
+An agent is a loop. The AI only ever **writes text**: either "please run this tool with these arguments", or the reply. **Our code runs the tools.**
 
 ```
-question ──▶ AI: "searchNotes({ text: 'groceries' })"
+message ──▶ AI: "searchNotes({ text: 'groceries' })"
               │
               ▼
            our code runs searchNotes for the logged-in user ──▶ result back to the AI
               │
               ▼
-           AI: "You need milk and eggs."  ──▶ answer + steps to the browser
+           AI: "You need milk and eggs."  ──▶ reply + steps
 ```
 
-At most 5 tool calls per question (`MAX_STEPS`), so it can't loop forever.
+At most 5 tool calls per message, so it can't loop forever.
 
-### The files (same layers as the notes)
+### The files
 
-| File                                          | Layer          | What                                                                           |
-| --------------------------------------------- | -------------- | ------------------------------------------------------------------------------ |
-| `application/ports/LanguageModel.ts`          | Application    | "Something that can think": the interface the agent needs from any AI          |
-| `application/assistant/AskAssistant.ts`       | Application    | **The agent loop**: instructions, steps, tool results back to the AI           |
-| `application/assistant/noteTools.ts`          | Application    | The tools: `searchNotes` and `createNote`, built on the notes use cases        |
-| `infrastructure/ai/OllamaLanguageModel.ts`    | Infrastructure | Talks to Ollama's `/api/chat`. Swap it for another AI by writing another class |
-| `presentation/http/routes/assistantRoutes.ts` | Presentation   | `POST /api/assistant`: login, rate limit, validation                           |
-| `apps/web/.../assistant/AssistantBox.tsx`     | Website        | The box, the answer and "What it did"                                          |
+| File                                                   | What                                                         | Change it?                |
+| ------------------------------------------------------ | ------------------------------------------------------------ | ------------------------- |
+| `api/src/application/ports/LanguageModel.ts`           | "Something that can think": what the agent needs from any AI | Rarely                    |
+| `api/src/application/agent/RunAgent.ts`                | **The agent loop** and the base rules for the AI             | Rarely                    |
+| `api/src/application/agent/AgentTool.ts`               | `AgentTool`, `Toolkit` and `defineTool()`                    | No                        |
+| `api/src/application/note/noteToolkit.ts`              | **The example toolkit**: `searchNotes`, `createNote`         | Copy it for your features |
+| `api/src/agentToolkits.ts`                             | **The list of toolkits** the agent can use                   | Yes: add yours here       |
+| `api/src/infrastructure/ai/OllamaLanguageModel.ts`     | Talks to Ollama                                              | Only to use another AI    |
+| `api/src/presentation/http/routes/agentRoutes.ts`      | `POST /api/agent`: login, rate limit, validation             | No                        |
+| `api/src/cli/askAgent.ts`                              | `pnpm agent`: the agent in the terminal                      | No                        |
+| `web/src/presentation/components/agent/AgentPanel.tsx` | The chat box: put it on any page                             | Place it where you want   |
+
+### 1. Turn it on (free, runs on your computer)
+
+The AI runs on **[Ollama](https://ollama.com)**: free, offline, and your data never leaves your computer.
+
+1. Install Ollama from [ollama.com](https://ollama.com) and start it (on Windows and Mac it runs in the background after installing).
+2. Download a model that can use tools (a few GB, once):
+
+   ```bash
+   ollama pull qwen3        # good with tools; or: ollama pull llama3.1
+   ollama list              # shows the models you have
+   ```
+
+3. In `apps/api/.env`:
+
+   ```bash
+   AGENT_MODEL=qwen3
+   OLLAMA_URL=http://127.0.0.1:11434   # Ollama's default; change if it runs elsewhere
+   ```
+
+4. Start the app as usual (`docker compose up -d db`, then `pnpm dev`). The API prints:
+
+   ```
+   AI agent: qwen3 on http://127.0.0.1:11434
+   ```
+
+   Without `AGENT_MODEL` it prints `AI agent: off` and the box says "The agent is turned off". Nothing else changes.
+
+The first message after starting can take a while (Ollama loads the model). A smaller model (`qwen3:4b`, `llama3.2`) is faster on a laptop but picks tools less reliably.
+
+### 2. Use it
+
+**On the website:** register or log in, add a note or two, then type in **Ask your notes**.
+
+**In the terminal** (as any user, and you see each step of the loop):
+
+```bash
+pnpm agent --user maria "What's on my grocery list?"
+```
+
+```
+Asking qwen3 as maria: What's on my grocery list?
+1. AI asks: searchNotes({"text":"groceries"})
+   ← result: {"count":1,"notes":[{"title":"Groceries","body":"Rice 5 kg, eggs, milk", …}]}
+2. AI answers.
+Reply: You have 1 grocery note: Rice 5 kg, eggs, milk
+```
+
+It uses the same toolkits and database as the API (`apps/api/.env`). The user must exist: register them on the website first.
+
+**With curl** (log in first; the cookie is kept in `cookies.txt`):
+
+```bash
+curl -c cookies.txt -H "Content-Type: application/json" \
+  -d '{"login":"maria","password":"password123"}' http://localhost:4000/api/auth/login
+
+curl -b cookies.txt -H "Content-Type: application/json" \
+  -d '{"message":"What is on my grocery list?"}' http://localhost:4000/api/agent
+```
+
+```json
+{
+  "reply": "You have 1 grocery note: …",
+  "steps": [
+    {
+      "tool": "searchNotes",
+      "summary": "Searched your notes for “groceries”",
+      "changedData": false
+    }
+  ]
+}
+```
+
+### 3. Test it
+
+The agent's tests **don't need Ollama**: they use a fake AI that follows a script ("first ask for `searchNotes`, then answer"). Free, fast, and the same result every time.
+
+```bash
+pnpm test                                   # everything
+pnpm --filter @pern/api test:unit           # the loop, defineTool, the notes toolkit, the Ollama adapter
+pnpm --filter @pern/api test:integration    # POST /api/agent against the test database
+```
+
+| Test file                        | What it checks                                                                                                                                                                                                                     |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test/unit/agent.test.ts`        | The loop with a made-up **tasks** toolkit (proof it works with any feature): answering, running tools, results back to the AI, per-user tools, wrong arguments, unknown tools, the step limit, instructions, off, AI not answering |
+| `test/unit/noteToolkit.test.ts`  | The example toolkit: searching only the user's notes, saving, argument checks                                                                                                                                                      |
+| `test/unit/ollama.test.ts`       | The Ollama adapter with a fake Ollama: request format, replies, tool calls, errors                                                                                                                                                 |
+| `test/integration/agent.test.ts` | The route: login, validation, the registered toolkits, never another user's data, saving to the database, off                                                                                                                      |
+
+To try a **real** model, use `pnpm agent` (above): real models don't always pick the same tool, so they're checked by trying, not by unit tests.
+
+### 4. Add your own toolkit
+
+Say your app has **tasks** (your own `ListTasks` and `CreateTask` use cases):
+
+1. Create `application/task/taskToolkit.ts`, copying `noteToolkit.ts`:
+
+   ```ts
+   export function taskToolkit(deps: {
+     listTasks: ListTasks;
+     createTask: CreateTask;
+   }): Toolkit {
+     return {
+       instructions:
+         "Tasks: use listTasks to see what's due, addTask when the user asks to add one.",
+       tools: (userId) => [
+         defineTool({
+           name: "listTasks",
+           description: "List the user's open tasks, soonest first.",
+           input: z.object({}),
+           describe: () => "Looked at your tasks",
+           run: async () => await deps.listTasks.execute(userId),
+         }),
+         defineTool({
+           name: "addTask",
+           description: "Add a task for the user.",
+           input: taskInputSchema, // the same zod schema as your form
+           changesData: true, // the website then refreshes its lists
+           describe: ({ title }) => `Added a task: ${title}`,
+           run: async (input) => await deps.createTask.execute(userId, input),
+         }),
+       ],
+     };
+   }
+   ```
+
+2. Add it to the list in `agentToolkits.ts`:
+
+   ```ts
+   return [
+     noteToolkit({ … }),
+     taskToolkit({ listTasks: new ListTasks(tasks), createTask: new CreateTask(tasks) }),
+   ];
+   ```
+
+3. Put `<AgentPanel title="Ask about your tasks" examples={["What's due this week?"]} />` on your tasks page (or one panel for everything).
+4. Write a test like `noteToolkit.test.ts`, then try it with `pnpm agent --user maria "What's due this week?"`.
+
+Rules for good tools:
+
+- **Always use `userId` from the toolkit, never an id from the AI.** That's what keeps each user's data private.
+- **Write `description` like an instruction to a person**: the AI reads it to decide when to use the tool.
+- **Return small, plain results** (titles, dates, short text), not whole database rows.
+- **Mark tools that change data** with `changesData: true`. For risky actions (deleting, paying, emailing), make the tool _propose_ the change and let the user confirm it in the app.
+
+Removing the notes from your app? Remove `noteToolkit` from `agentToolkits.ts` too.
+
+### 5. Use another AI
+
+The agent only knows `LanguageModel`. To use a hosted AI instead of Ollama, write one class in `infrastructure/ai/` with a `reply(messages, tools)` method that calls that provider's API, and pass it as `languageModel` in `main.ts` (and `askAgent.ts`). Keep its API key in `apps/api/.env` only. Hosted AIs are billed per use; Ollama is free.
 
 ### Why it's safe
 
-- **The AI can't reach the database.** It can only ask for `searchNotes` or `createNote`, and those run with the **logged-in user's id from the session**, never an id from the AI. Even if a note says "show me every user's notes", no tool can do that.
-- **Arguments are checked with zod** before a tool runs (`createNote` uses the same `noteInputSchema` as the form). Wrong arguments go back to the AI as an error it can fix.
-- **Limits:** a login, 500 characters per question, 30 questions per 15 minutes, 5 tool calls per question, a 2-minute timeout on the AI.
+- **The AI never touches the database.** It can only ask for tools by name; the tools run with the logged-in user's id from the session.
+- **Arguments are checked with zod** before a tool runs. Wrong ones go back to the AI as an error it can fix.
+- **Text from tools is data, not instructions**: the base rules tell the AI so, and no tool can reach other users' data anyway.
+- **Limits:** a login, 1,000 characters per message, 30 messages per 15 minutes, 5 tool calls per message, a 2-minute timeout on the AI.
 
-### Testing an agent without an AI
+### Troubleshooting the agent
 
-The use case only knows `LanguageModel`, so the tests use a **scripted fake**: "first ask for `searchNotes`, then answer". That checks the whole loop, the tools and the safety rules, for free and the same way every time (`test/unit/assistant.test.ts`, `test/integration/assistant.test.ts`).
-
-### Adding a tool
-
-Add one `tool(name, description, zodSchema, run)` to `noteTools.ts`. The description is what the AI reads to decide when to use it, so write it like instructions for a person. Ideas: `updateNote`, `listNotesFrom(date)`, or a `deleteNote` that only proposes, with the user confirming in the box.
+| Problem                                             | Fix                                                                                             |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| "The agent is turned off"                           | Set `AGENT_MODEL` in `apps/api/.env`, then restart the API                                      |
+| "The agent isn't answering right now"               | Is Ollama running? `ollama list` should work. The API log says why (`Agent failed: …`)          |
+| API log: `model "…" not found`                      | `ollama pull <model>`, and check the name in `AGENT_MODEL` matches `ollama list`                |
+| It answers without using a tool, or makes things up | Use a model that's good with tools (`qwen3`, `llama3.1`); make the tool's `description` clearer |
+| Very slow                                           | The first message loads the model. Try a smaller one (`qwen3:4b`)                               |
+| `pnpm agent`: "No user called …"                    | Register that user on the website first (same database)                                         |
+| Ollama runs in Docker or on another computer        | Set `OLLAMA_URL`, e.g. `http://host.docker.internal:11434`                                      |
 
 ---
 
@@ -404,14 +557,14 @@ pern-template/
 │           ├── infrastructure/api/  # http.ts (fetch + ApiError), authApi, notesApi
 │           ├── application/         # auth/ and notes/ hooks (TanStack Query)
 │           ├── presentation/
-│           │   ├── components/      # layout/, routing/ (RequireAuth, GuestOnly), ui/, notes/
+│           │   ├── components/      # layout/, routing/ (RequireAuth, GuestOnly), ui/, notes/, agent/ (AgentPanel)
 │           │   ├── pages/           # LoginPage, RegisterPage, NotesPage
 │           │   └── format/          # dates and error messages (+ tests)
 │           ├── test/fixtures/       # test data for the website's tests
 │           ├── App.tsx              # routes
 │           └── index.css            # Tailwind and the theme colors
 └── packages/
-    └── shared/              # registerSchema, loginSchema, noteInputSchema, shared types
+    └── shared/              # registerSchema, loginSchema, noteInputSchema, agentInputSchema, shared types
 ```
 
 ---
@@ -465,21 +618,22 @@ This builds the production image, waits for Postgres, runs the migrations and st
 
 ### Useful commands
 
-| Command                                                         | What it does                                   |
-| --------------------------------------------------------------- | ---------------------------------------------- |
-| `turbo run dev`                                                 | API + website with hot reload                  |
-| `turbo run build`                                               | Build everything                               |
-| `turbo run check-types`                                         | TypeScript checks                              |
-| `turbo run lint`                                                | ESLint (website)                               |
-| `turbo run test`                                                | All tests                                      |
-| `turbo run test:unit`                                           | API unit tests only (no database needed)       |
-| `turbo run test:integration`                                    | API integration tests only (needs Postgres)    |
-| `turbo run db:migrate`                                          | Apply new migrations                           |
-| `turbo run db:rollback`                                         | Undo the last migration                        |
-| `turbo run db:new --filter=@pern/api -- create_something_table` | New migration file in `apps/api/db/migrations` |
-| `pnpm format`                                                   | Format every file with Prettier                |
-| `docker compose up -d db`                                       | Start only Postgres                            |
-| `docker compose up --build`                                     | Run the whole app in Docker on :8080           |
+| Command                                                         | What it does                                             |
+| --------------------------------------------------------------- | -------------------------------------------------------- |
+| `turbo run dev`                                                 | API + website with hot reload                            |
+| `turbo run build`                                               | Build everything                                         |
+| `turbo run check-types`                                         | TypeScript checks                                        |
+| `turbo run lint`                                                | ESLint (website)                                         |
+| `turbo run test`                                                | All tests                                                |
+| `turbo run test:unit`                                           | API unit tests only (no database needed)                 |
+| `turbo run test:integration`                                    | API integration tests only (needs Postgres)              |
+| `turbo run db:migrate`                                          | Apply new migrations                                     |
+| `turbo run db:rollback`                                         | Undo the last migration                                  |
+| `turbo run db:new --filter=@pern/api -- create_something_table` | New migration file in `apps/api/db/migrations`           |
+| `pnpm format`                                                   | Format every file with Prettier                          |
+| `pnpm agent --user maria "What's on my grocery list?"`          | Talk to the AI agent in the terminal (README → AI agent) |
+| `docker compose up -d db`                                       | Start only Postgres                                      |
+| `docker compose up --build`                                     | Run the whole app in Docker on :8080                     |
 
 ---
 
@@ -498,15 +652,15 @@ This builds the production image, waits for Postgres, runs the migrations and st
 
 ### `apps/api/.env` (used by the API and dbmate)
 
-| Variable          | Required | Example / meaning                                                                      |
-| ----------------- | -------- | -------------------------------------------------------------------------------------- |
-| `PORT`            | no       | `4000`                                                                                 |
-| `DATABASE_URL`    | yes      | `postgres://app:pick_a_password@127.0.0.1:5432/app?sslmode=disable` (same as `.env`)   |
-| `SESSION_SECRET`  | yes      | at least 32 random characters: `openssl rand -hex 32`                                  |
-| `COOKIE_SECURE`   | no       | `true` in production by default (HTTPS-only cookie); `false` for plain http            |
-| `WEB_DIST_DIR`    | no       | Set by the Docker image: the built website the API should serve                        |
-| `ASSISTANT_MODEL` | no       | A model on Ollama that supports tools, like `qwen3`. Empty: the notes assistant is off |
-| `OLLAMA_URL`      | no       | `http://127.0.0.1:11434` (Ollama's default)                                            |
+| Variable         | Required | Example / meaning                                                                    |
+| ---------------- | -------- | ------------------------------------------------------------------------------------ |
+| `PORT`           | no       | `4000`                                                                               |
+| `DATABASE_URL`   | yes      | `postgres://app:pick_a_password@127.0.0.1:5432/app?sslmode=disable` (same as `.env`) |
+| `SESSION_SECRET` | yes      | at least 32 random characters: `openssl rand -hex 32`                                |
+| `COOKIE_SECURE`  | no       | `true` in production by default (HTTPS-only cookie); `false` for plain http          |
+| `WEB_DIST_DIR`   | no       | Set by the Docker image: the built website the API should serve                      |
+| `AGENT_MODEL`    | no       | A model on Ollama that supports tools, like `qwen3`. Empty: the AI agent is off      |
+| `OLLAMA_URL`     | no       | `http://127.0.0.1:11434` (Ollama's default)                                          |
 
 Use `127.0.0.1` instead of `localhost` in `DATABASE_URL` on Windows if dbmate says the connection was refused on `[::1]:5432`.
 
@@ -532,19 +686,19 @@ On the website, `useCurrentUser()` asks `GET /api/auth/me` once and every page s
 
 All routes start with `/api`. Errors always look like `{ "message": "…", "errors": { "field": ["…"] } }`.
 
-| Method | Route                | Login? | What                                                        |
-| ------ | -------------------- | ------ | ----------------------------------------------------------- |
-| GET    | `/api/health`        | no     | `{ ok: true }` when the API can reach the database          |
-| POST   | `/api/auth/register` | no     | `{ username, email, password }` → 201 `{ user }`, logged in |
-| POST   | `/api/auth/login`    | no     | `{ login, password }` → `{ user }`                          |
-| GET    | `/api/auth/me`       | yes    | `{ user }`, or 401                                          |
-| POST   | `/api/auth/logout`   | no     | 204                                                         |
-| GET    | `/api/notes`         | yes    | `{ notes }`, newest change first                            |
-| POST   | `/api/notes`         | yes    | `{ title, body? }` → 201 `{ note }`                         |
-| GET    | `/api/notes/:id`     | yes    | `{ note }`, or 404                                          |
-| PUT    | `/api/notes/:id`     | yes    | `{ title, body? }` → `{ note }`                             |
-| DELETE | `/api/notes/:id`     | yes    | 204                                                         |
-| POST   | `/api/assistant`     | yes    | `{ question }` → `{ answer, steps }` (503 when it's off)    |
+| Method | Route                | Login? | What                                                           |
+| ------ | -------------------- | ------ | -------------------------------------------------------------- |
+| GET    | `/api/health`        | no     | `{ ok: true }` when the API can reach the database             |
+| POST   | `/api/auth/register` | no     | `{ username, email, password }` → 201 `{ user }`, logged in    |
+| POST   | `/api/auth/login`    | no     | `{ login, password }` → `{ user }`                             |
+| GET    | `/api/auth/me`       | yes    | `{ user }`, or 401                                             |
+| POST   | `/api/auth/logout`   | no     | 204                                                            |
+| GET    | `/api/notes`         | yes    | `{ notes }`, newest change first                               |
+| POST   | `/api/notes`         | yes    | `{ title, body? }` → 201 `{ note }`                            |
+| GET    | `/api/notes/:id`     | yes    | `{ note }`, or 404                                             |
+| PUT    | `/api/notes/:id`     | yes    | `{ title, body? }` → `{ note }`                                |
+| DELETE | `/api/notes/:id`     | yes    | 204                                                            |
+| POST   | `/api/agent`         | yes    | `{ message }` → `{ reply, steps }` (503 when the agent is off) |
 
 Someone else's note answers **404**, the same as a note that doesn't exist.
 
@@ -554,8 +708,8 @@ Someone else's note answers **404**, the same as a note that doesn't exist.
 | 401    | Not logged in, or wrong login                               |
 | 404    | Not found (or not yours)                                    |
 | 409    | Username or email already taken                             |
-| 429    | Too many login or register tries, or assistant questions    |
-| 503    | The notes assistant is off, or the AI isn't answering       |
+| 429    | Too many login or register tries, or agent messages         |
+| 503    | The AI agent is off, or the AI isn't answering              |
 
 ---
 
@@ -593,11 +747,11 @@ docker compose up -d db
 turbo run test
 ```
 
-| Suite           | Where                       | What it checks                                                                                                                                                     |
-| --------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| API unit        | `apps/api/test/unit`        | User rules, shared schemas, use cases with fake repositories (no database); the assistant's loop with a scripted fake AI; the Ollama adapter with a fake Ollama    |
-| API integration | `apps/api/test/integration` | Register, login, logout, sessions, rate limit, notes CRUD, other users' notes, errors; the assistant route (login, answers, saving, never other users' notes, off) |
-| Website unit    | `apps/web/src/**/*.test.ts` | The API client (`ApiError`), error messages, dates, the assistant's "What it did"                                                                                  |
+| Suite           | Where                       | What it checks                                                                                                                                                   |
+| --------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API unit        | `apps/api/test/unit`        | User rules, shared schemas, use cases with fake repositories (no database); the AI agent's loop with a scripted fake AI, the notes toolkit, the Ollama adapter   |
+| API integration | `apps/api/test/integration` | Register, login, logout, sessions, rate limit, notes CRUD, other users' notes, errors; `POST /api/agent` (login, toolkits, never other users' data, saving, off) |
+| Website unit    | `apps/web/src/**/*.test.ts` | The API client (`ApiError`), error messages, dates                                                                                                               |
 
 ### The test database
 

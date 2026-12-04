@@ -2,9 +2,9 @@ import type { ApiErrorBody } from "@pern/shared";
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import { ZodError, z } from "zod";
 import {
-  AssistantOffError,
-  AssistantUnavailableError,
-} from "../../application/assistant/errors.js";
+  AgentOffError,
+  AgentUnavailableError,
+} from "../../application/agent/errors.js";
 import { NoteNotFoundError } from "../../domain/note/errors.js";
 import {
   EmailTakenError,
@@ -65,13 +65,13 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
     send(res, 404, { message: error.message });
     return;
   }
-  if (error instanceof AssistantOffError) {
+  if (error instanceof AgentOffError) {
     send(res, 503, { message: error.message });
     return;
   }
-  if (error instanceof AssistantUnavailableError) {
+  if (error instanceof AgentUnavailableError) {
     // Why goes to the server log (Ollama not running, model not downloaded…)
-    console.error("Assistant failed:", error.cause);
+    console.error("Agent failed:", error.cause);
     send(res, 503, { message: error.message });
     return;
   }

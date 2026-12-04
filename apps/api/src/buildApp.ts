@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import express from "express";
 import type { Pool } from "pg";
-import { AskAssistant } from "./application/assistant/AskAssistant.js";
+import { RunAgent } from "./application/agent/RunAgent.js";
 import { CreateNote } from "./application/note/CreateNote.js";
 import { DeleteNote } from "./application/note/DeleteNote.js";
 import { GetNote } from "./application/note/GetNote.js";
@@ -14,11 +14,12 @@ import type { PasswordHasher } from "./application/ports/PasswordHasher.js";
 import { GetCurrentUser } from "./application/user/GetCurrentUser.js";
 import { LogInUser } from "./application/user/LogInUser.js";
 import { RegisterUser } from "./application/user/RegisterUser.js";
+import { agentToolkits } from "./agentToolkits.js";
 import { PostgresNoteRepository } from "./infrastructure/database/PostgresNoteRepository.js";
 import { PostgresUserRepository } from "./infrastructure/database/PostgresUserRepository.js";
 import { apiNotFound, errorHandler } from "./presentation/http/errorHandler.js";
 import { rateLimit } from "./presentation/http/middleware/rateLimit.js";
-import { assistantRoutes } from "./presentation/http/routes/assistantRoutes.js";
+import { agentRoutes } from "./presentation/http/routes/agentRoutes.js";
 import { authRoutes } from "./presentation/http/routes/authRoutes.js";
 import { healthRoutes } from "./presentation/http/routes/healthRoutes.js";
 import { noteRoutes } from "./presentation/http/routes/noteRoutes.js";
@@ -37,10 +38,10 @@ export interface BuildAppOptions {
   webDistDir?: string;
   // Login/register tries per visitor every 15 minutes
   authLimit?: number;
-  // The AI behind the notes assistant. Left out: the assistant is off.
+  // The AI behind the agent (POST /api/agent). Left out: the agent is off.
   languageModel?: LanguageModel;
-  // Assistant questions per visitor every 15 minutes
-  assistantLimit?: number;
+  // Agent messages per visitor every 15 minutes
+  agentLimit?: number;
 }
 
 // The composition root: the only place that knows every concrete class.
@@ -77,32 +78,29 @@ export function buildApp(options: BuildAppOptions) {
       }),
     }),
   );
-  const listNotes = new ListNotes(notes);
-  const createNote = new CreateNote(notes);
   app.use(
     "/api",
     noteRoutes({
-      listNotes,
+      listNotes: new ListNotes(notes),
       getNote: new GetNote(notes),
-      createNote,
+      createNote: new CreateNote(notes),
       updateNote: new UpdateNote(notes),
       deleteNote: new DeleteNote(notes),
     }),
   );
   app.use(
     "/api",
-    assistantRoutes({
-      askAssistant: new AskAssistant(
+    agentRoutes({
+      runAgent: new RunAgent(
         options.languageModel ?? null,
+        agentToolkits(options.pool),
         options.clock,
       ),
-      listNotes,
-      createNote,
       limit: rateLimit({
         windowMs: 15 * 60 * 1000,
-        max: options.assistantLimit ?? 30,
+        max: options.agentLimit ?? 30,
         clock: options.clock,
-        message: "Too many questions. Please wait a few minutes.",
+        message: "Too many messages. Please wait a few minutes.",
       }),
     }),
   );

@@ -9,6 +9,7 @@
     "check-types": "turbo run check-types",
     "lint": "turbo run lint",
     "test": "turbo run test",
+    "agent": "pnpm --filter @pern/api agent",
     "format": "prettier --write .",
     "format:check": "prettier --check ."
   },

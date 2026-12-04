@@ -1,5 +1,5 @@
 import { useCreateNote, useNotes } from "../../application/notes/useNotes";
-import { AssistantBox } from "../components/assistant/AssistantBox";
+import { AgentPanel } from "../components/agent/AgentPanel";
 import { NoteCard } from "../components/notes/NoteCard";
 import { NoteForm } from "../components/notes/NoteForm";
 import { ErrorAlert } from "../components/ui/ErrorAlert";
@@ -15,7 +15,13 @@ export function NotesPage() {
     <main className="mx-auto max-w-3xl px-4 py-8">
       <h1 className="text-3xl font-bold">Notes</h1>
 
-      <AssistantBox />
+      <AgentPanel
+        title="Ask your notes"
+        examples={[
+          "What's on my grocery list?",
+          "Remember to call the dentist tomorrow",
+        ]}
+      />
 
       <section
         aria-labelledby="new-note"
