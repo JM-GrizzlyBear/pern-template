@@ -1,6 +1,10 @@
 import type { ApiErrorBody } from "@pern/shared";
 import type { ErrorRequestHandler, RequestHandler } from "express";
 import { ZodError, z } from "zod";
+import {
+  AssistantOffError,
+  AssistantUnavailableError,
+} from "../../application/assistant/errors.js";
 import { NoteNotFoundError } from "../../domain/note/errors.js";
 import {
   EmailTakenError,
@@ -59,6 +63,16 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, next) => {
   }
   if (error instanceof NoteNotFoundError) {
     send(res, 404, { message: error.message });
+    return;
+  }
+  if (error instanceof AssistantOffError) {
+    send(res, 503, { message: error.message });
+    return;
+  }
+  if (error instanceof AssistantUnavailableError) {
+    // Why goes to the server log (Ollama not running, model not downloaded…)
+    console.error("Assistant failed:", error.cause);
+    send(res, 503, { message: error.message });
     return;
   }
   // express.json(): body isn't valid JSON (400) or is too big (413)

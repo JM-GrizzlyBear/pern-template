@@ -2,12 +2,14 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import express from "express";
 import type { Pool } from "pg";
+import { AskAssistant } from "./application/assistant/AskAssistant.js";
 import { CreateNote } from "./application/note/CreateNote.js";
 import { DeleteNote } from "./application/note/DeleteNote.js";
 import { GetNote } from "./application/note/GetNote.js";
 import { ListNotes } from "./application/note/ListNotes.js";
 import { UpdateNote } from "./application/note/UpdateNote.js";
 import type { Clock } from "./application/ports/Clock.js";
+import type { LanguageModel } from "./application/ports/LanguageModel.js";
 import type { PasswordHasher } from "./application/ports/PasswordHasher.js";
 import { GetCurrentUser } from "./application/user/GetCurrentUser.js";
 import { LogInUser } from "./application/user/LogInUser.js";
@@ -16,6 +18,7 @@ import { PostgresNoteRepository } from "./infrastructure/database/PostgresNoteRe
 import { PostgresUserRepository } from "./infrastructure/database/PostgresUserRepository.js";
 import { apiNotFound, errorHandler } from "./presentation/http/errorHandler.js";
 import { rateLimit } from "./presentation/http/middleware/rateLimit.js";
+import { assistantRoutes } from "./presentation/http/routes/assistantRoutes.js";
 import { authRoutes } from "./presentation/http/routes/authRoutes.js";
 import { healthRoutes } from "./presentation/http/routes/healthRoutes.js";
 import { noteRoutes } from "./presentation/http/routes/noteRoutes.js";
@@ -34,6 +37,10 @@ export interface BuildAppOptions {
   webDistDir?: string;
   // Login/register tries per visitor every 15 minutes
   authLimit?: number;
+  // The AI behind the notes assistant. Left out: the assistant is off.
+  languageModel?: LanguageModel;
+  // Assistant questions per visitor every 15 minutes
+  assistantLimit?: number;
 }
 
 // The composition root: the only place that knows every concrete class.
@@ -70,14 +77,33 @@ export function buildApp(options: BuildAppOptions) {
       }),
     }),
   );
+  const listNotes = new ListNotes(notes);
+  const createNote = new CreateNote(notes);
   app.use(
     "/api",
     noteRoutes({
-      listNotes: new ListNotes(notes),
+      listNotes,
       getNote: new GetNote(notes),
-      createNote: new CreateNote(notes),
+      createNote,
       updateNote: new UpdateNote(notes),
       deleteNote: new DeleteNote(notes),
+    }),
+  );
+  app.use(
+    "/api",
+    assistantRoutes({
+      askAssistant: new AskAssistant(
+        options.languageModel ?? null,
+        options.clock,
+      ),
+      listNotes,
+      createNote,
+      limit: rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: options.assistantLimit ?? 30,
+        clock: options.clock,
+        message: "Too many questions. Please wait a few minutes.",
+      }),
     }),
   );
   app.use("/api", apiNotFound);

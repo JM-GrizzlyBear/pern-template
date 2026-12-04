@@ -27,5 +27,19 @@ export function readEnv() {
       (process.env.COOKIE_SECURE ?? String(isProduction)) === "true",
     // Only set in production (the Docker image sets it)
     webDistDir: process.env.WEB_DIST_DIR?.trim() || undefined,
+    // The notes assistant: a model on Ollama. No model set: the assistant is off.
+    assistant: readAssistant(),
   };
+}
+
+function readAssistant() {
+  const model = process.env.ASSISTANT_MODEL?.trim();
+  if (!model) return undefined;
+  const url = (
+    process.env.OLLAMA_URL?.trim() || "http://127.0.0.1:11434"
+  ).replace(/\/+$/, "");
+  if (!/^https?:\/\//.test(url)) {
+    throw new Error("OLLAMA_URL must start with http:// or https://");
+  }
+  return { model, url };
 }

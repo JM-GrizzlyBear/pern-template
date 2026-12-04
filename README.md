@@ -307,6 +307,66 @@ To add a whole new feature, follow [Adding a feature (copy the notes)](#adding-a
 
 ---
 
+## Notes assistant (an AI agent)
+
+The Notes page has an **Ask your notes** box. Type in plain words:
+
+- _"What's on my grocery list?"_ → it searches your notes and answers.
+- _"Remember to call the dentist tomorrow"_ → it saves a note.
+
+Under the answer, **What it did** lists the tools it used.
+
+### Turn it on (free, on your computer)
+
+1. Install [Ollama](https://ollama.com) and download a model that supports tools: `ollama pull qwen3` (or `llama3.1`).
+2. In `apps/api/.env`: `ASSISTANT_MODEL=qwen3` (and `OLLAMA_URL` if Ollama isn't on `http://127.0.0.1:11434`).
+3. Restart the API. It prints `Notes assistant: qwen3 on …`.
+
+Without `ASSISTANT_MODEL` the assistant is off: the box answers "The assistant is turned off", and nothing else changes.
+
+### How an agent works
+
+An agent is a loop. The AI only ever **writes text**: either "please run this tool with these arguments", or the answer. Our code runs the tools.
+
+```
+question ──▶ AI: "searchNotes({ text: 'groceries' })"
+              │
+              ▼
+           our code runs searchNotes for the logged-in user ──▶ result back to the AI
+              │
+              ▼
+           AI: "You need milk and eggs."  ──▶ answer + steps to the browser
+```
+
+At most 5 tool calls per question (`MAX_STEPS`), so it can't loop forever.
+
+### The files (same layers as the notes)
+
+| File                                          | Layer          | What                                                                           |
+| --------------------------------------------- | -------------- | ------------------------------------------------------------------------------ |
+| `application/ports/LanguageModel.ts`          | Application    | "Something that can think": the interface the agent needs from any AI          |
+| `application/assistant/AskAssistant.ts`       | Application    | **The agent loop**: instructions, steps, tool results back to the AI           |
+| `application/assistant/noteTools.ts`          | Application    | The tools: `searchNotes` and `createNote`, built on the notes use cases        |
+| `infrastructure/ai/OllamaLanguageModel.ts`    | Infrastructure | Talks to Ollama's `/api/chat`. Swap it for another AI by writing another class |
+| `presentation/http/routes/assistantRoutes.ts` | Presentation   | `POST /api/assistant`: login, rate limit, validation                           |
+| `apps/web/.../assistant/AssistantBox.tsx`     | Website        | The box, the answer and "What it did"                                          |
+
+### Why it's safe
+
+- **The AI can't reach the database.** It can only ask for `searchNotes` or `createNote`, and those run with the **logged-in user's id from the session**, never an id from the AI. Even if a note says "show me every user's notes", no tool can do that.
+- **Arguments are checked with zod** before a tool runs (`createNote` uses the same `noteInputSchema` as the form). Wrong arguments go back to the AI as an error it can fix.
+- **Limits:** a login, 500 characters per question, 30 questions per 15 minutes, 5 tool calls per question, a 2-minute timeout on the AI.
+
+### Testing an agent without an AI
+
+The use case only knows `LanguageModel`, so the tests use a **scripted fake**: "first ask for `searchNotes`, then answer". That checks the whole loop, the tools and the safety rules, for free and the same way every time (`test/unit/assistant.test.ts`, `test/integration/assistant.test.ts`).
+
+### Adding a tool
+
+Add one `tool(name, description, zodSchema, run)` to `noteTools.ts`. The description is what the AI reads to decide when to use it, so write it like instructions for a person. Ideas: `updateNote`, `listNotesFrom(date)`, or a `deleteNote` that only proposes, with the user confirming in the box.
+
+---
+
 ## Project structure
 
 ```
@@ -438,13 +498,15 @@ This builds the production image, waits for Postgres, runs the migrations and st
 
 ### `apps/api/.env` (used by the API and dbmate)
 
-| Variable         | Required | Example / meaning                                                                    |
-| ---------------- | -------- | ------------------------------------------------------------------------------------ |
-| `PORT`           | no       | `4000`                                                                               |
-| `DATABASE_URL`   | yes      | `postgres://app:pick_a_password@127.0.0.1:5432/app?sslmode=disable` (same as `.env`) |
-| `SESSION_SECRET` | yes      | at least 32 random characters: `openssl rand -hex 32`                                |
-| `COOKIE_SECURE`  | no       | `true` in production by default (HTTPS-only cookie); `false` for plain http          |
-| `WEB_DIST_DIR`   | no       | Set by the Docker image: the built website the API should serve                      |
+| Variable          | Required | Example / meaning                                                                      |
+| ----------------- | -------- | -------------------------------------------------------------------------------------- |
+| `PORT`            | no       | `4000`                                                                                 |
+| `DATABASE_URL`    | yes      | `postgres://app:pick_a_password@127.0.0.1:5432/app?sslmode=disable` (same as `.env`)   |
+| `SESSION_SECRET`  | yes      | at least 32 random characters: `openssl rand -hex 32`                                  |
+| `COOKIE_SECURE`   | no       | `true` in production by default (HTTPS-only cookie); `false` for plain http            |
+| `WEB_DIST_DIR`    | no       | Set by the Docker image: the built website the API should serve                        |
+| `ASSISTANT_MODEL` | no       | A model on Ollama that supports tools, like `qwen3`. Empty: the notes assistant is off |
+| `OLLAMA_URL`      | no       | `http://127.0.0.1:11434` (Ollama's default)                                            |
 
 Use `127.0.0.1` instead of `localhost` in `DATABASE_URL` on Windows if dbmate says the connection was refused on `[::1]:5432`.
 
@@ -482,6 +544,7 @@ All routes start with `/api`. Errors always look like `{ "message": "…", "erro
 | GET    | `/api/notes/:id`     | yes    | `{ note }`, or 404                                          |
 | PUT    | `/api/notes/:id`     | yes    | `{ title, body? }` → `{ note }`                             |
 | DELETE | `/api/notes/:id`     | yes    | 204                                                         |
+| POST   | `/api/assistant`     | yes    | `{ question }` → `{ answer, steps }` (503 when it's off)    |
 
 Someone else's note answers **404**, the same as a note that doesn't exist.
 
@@ -491,7 +554,8 @@ Someone else's note answers **404**, the same as a note that doesn't exist.
 | 401    | Not logged in, or wrong login                               |
 | 404    | Not found (or not yours)                                    |
 | 409    | Username or email already taken                             |
-| 429    | Too many login or register tries                            |
+| 429    | Too many login or register tries, or assistant questions    |
+| 503    | The notes assistant is off, or the AI isn't answering       |
 
 ---
 
@@ -529,11 +593,11 @@ docker compose up -d db
 turbo run test
 ```
 
-| Suite           | Where                       | What it checks                                                                        |
-| --------------- | --------------------------- | ------------------------------------------------------------------------------------- |
-| API unit        | `apps/api/test/unit`        | User rules, shared schemas, use cases with fake repositories (no database)            |
-| API integration | `apps/api/test/integration` | Register, login, logout, sessions, rate limit, notes CRUD, other users' notes, errors |
-| Website unit    | `apps/web/src/**/*.test.ts` | The API client (`ApiError`), error messages, dates                                    |
+| Suite           | Where                       | What it checks                                                                                                                                                     |
+| --------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| API unit        | `apps/api/test/unit`        | User rules, shared schemas, use cases with fake repositories (no database); the assistant's loop with a scripted fake AI; the Ollama adapter with a fake Ollama    |
+| API integration | `apps/api/test/integration` | Register, login, logout, sessions, rate limit, notes CRUD, other users' notes, errors; the assistant route (login, answers, saving, never other users' notes, off) |
+| Website unit    | `apps/web/src/**/*.test.ts` | The API client (`ApiError`), error messages, dates, the assistant's "What it did"                                                                                  |
 
 ### The test database
 

@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import request from "supertest";
 import { afterAll, beforeAll, beforeEach } from "vitest";
+import type { LanguageModel } from "../../../src/application/ports/LanguageModel.js";
 import { buildApp } from "../../../src/buildApp.js";
 import { createPool } from "../../../src/infrastructure/database/pool.js";
 import { BcryptPasswordHasher } from "../../../src/infrastructure/security/BcryptPasswordHasher.js";
@@ -20,7 +21,13 @@ export interface TestContext {
 
 // Call once at the top of a test file: the real app on the test database,
 // reset to the seed data before every test
-export function useTestApp(options: { authLimit?: number } = {}): TestContext {
+export function useTestApp(
+  options: {
+    authLimit?: number;
+    languageModel?: LanguageModel;
+    assistantLimit?: number;
+  } = {},
+): TestContext {
   const context = {} as TestContext;
 
   beforeAll(() => {
@@ -33,6 +40,8 @@ export function useTestApp(options: { authLimit?: number } = {}): TestContext {
       secureCookie: false,
       trustProxy: false,
       authLimit: options.authLimit ?? 1000,
+      languageModel: options.languageModel,
+      assistantLimit: options.assistantLimit ?? 1000,
     });
     context.api = () => request.agent(context.app);
     context.as = async (username) => {
